@@ -23,6 +23,8 @@ A fact is written once, in the widest place where it holds.
 
 **Use:** when a topic comes up, open the branch first (`_branch.md`), then a single leaf.
 Do not scan every file; keyword → branch → leaf.
+**Long file (over ~12 KB):** list its headings first (`grep -n '^##' <file>`), then read only the
+line ranges the task needs, pitfall/⛔ sections included. MCP: `atlas_read` does this by itself.
 
 | branch | command | file | keywords |
 |---|---|---|---|

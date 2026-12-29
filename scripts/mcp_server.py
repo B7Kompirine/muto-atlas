@@ -53,7 +53,8 @@ INSTRUCTIONS = (
     "to scripts/setup.py - never fill the gap with a guess.\n"
     "3. Decode magic numbers with flags_decode instead of copying them.\n"
     "4. For build rules (Sollumz, ytyp/ymap, LOD, lights, particles, clothing) call atlas_map, read the branch "
-    "_branch.md with atlas_read, then ONE leaf. Do not read every file.\n"
+    "_branch.md with atlas_read, then ONE leaf. A long file answers with its outline: read the sections you need, "
+    "pitfall and rule sections included. Do not read every file.\n"
     "5. Take native signatures from native_show, not from memory.\n"
     "6. To find what the knowledge base already says about a topic, call snippet_search (data/atlas.db) and "
     "snippet_read before reading whole files."
@@ -224,8 +225,46 @@ def atlas_map() -> str:
     return "\n".join(lines)
 
 
-def atlas_read(path: str, start_line: int = 1, max_lines: int = 400) -> str:
-    """Read one knowledge file by the path atlas_map or atlas_search returned. Long files are paged with start_line."""
+OUTLINE_FROM = 12000     # characters: a longer file is answered with its outline first
+PAGE_LINES = 400
+
+
+def _headings(lines):
+    """[(level, title, first line, last line)] for # to ###, 1-based; a section runs to the next heading of its own level or higher. Code fences are skipped."""
+    found, fence = [], None
+    for i, line in enumerate(lines, 1):
+        mark = line.lstrip()[:3]
+        if fence:
+            if mark == fence:
+                fence = None
+            continue
+        if mark in ("```", "~~~"):
+            fence = mark
+            continue
+        head = line.split(" ", 1)
+        if len(head) == 2 and head[0] in ("#", "##", "###"):
+            found.append((len(head[0]), head[1].strip(), i))
+    out = []
+    for k, (level, title, first) in enumerate(found):
+        last = next((f - 1 for lv, _, f in found[k + 1:] if lv <= level), len(lines))
+        out.append((level, title, first, last))
+    return out
+
+
+def _outline(rel, lines, heads):
+    """The text before the first ## in full, then every heading with its line and size, so nothing is left out silently."""
+    first = next(h[2] for h in heads if h[0] > 1)
+    out = [f"{rel}: OUTLINE of {len(lines)} lines, the rules are NOT shown. Read the sections your task needs with section='<title or its line number>'.",
+           "", *lines[:first - 1], "sections (line: title [characters]):"]
+    for level, title, start, end in heads:
+        if level > 1:
+            size = sum(len(x) + 1 for x in lines[start - 1:end])
+            out.append(f"{'  ' * (level - 2)}{start}: {title} [{size}]")
+    return "\n".join(out)
+
+
+def atlas_read(path: str, section: str | None = None, start_line: int | None = None, max_lines: int = PAGE_LINES) -> str:
+    """Read one knowledge file by the path atlas_map or atlas_search returned. A long file answers with its outline; then pass section (a heading, part of it, or its line number). start_line pages raw lines."""
     base = os.path.normcase(os.path.realpath(SKILLS))
     target = None
     for cand in (os.path.join(ROOT, path), os.path.join(SKILLS, path)):
@@ -237,11 +276,25 @@ def atlas_read(path: str, start_line: int = 1, max_lines: int = 400) -> str:
         return f"refused: '{path}' is not a knowledge file under skills/"
     with io.open(target, encoding="utf-8", errors="replace") as fh:
         lines = fh.read().splitlines()
-    s = max(1, int(start_line))
+    rel, heads = _rel(target), _headings(lines)
+    if section is not None and str(section).strip():
+        want = str(section).strip().lstrip("#").strip().lower()
+        if want.isdigit():
+            hits = [h for h in heads if h[2] == int(want)]
+        else:
+            hits = [h for h in heads if h[1].lower() == want] or [h for h in heads if want in h[1].lower()]
+        if len(hits) != 1:
+            pick = hits or [h for h in heads if h[0] > 1]
+            why = f"{len(hits)} sections match" if hits else "no section matches"
+            return f"{why} '{section}' in {rel}; pass a line number:\n" + "\n".join(f"{h[2]}: {h[1]}" for h in pick)
+        _, _, s, e = hits[0]
+        return f"{rel} lines {s}-{e} of {len(lines)}\n\n" + "\n".join(lines[s - 1:e])
+    if start_line is None and sum(len(x) + 1 for x in lines) > OUTLINE_FROM and any(h[0] > 1 for h in heads):
+        return _outline(rel, lines, heads)
+    s = max(1, int(start_line or 1))
     e = min(len(lines), s + max(1, min(int(max_lines), 1000)) - 1)
-    body = "\n".join(f"{i}: {lines[i - 1]}" for i in range(s, e + 1))
     more = f"\n... {len(lines) - e} more lines (start_line={e + 1})" if e < len(lines) else ""
-    return f"{_rel(target)} lines {s}-{e} of {len(lines)}\n\n{body}{more}"
+    return f"{rel} lines {s}-{e} of {len(lines)}\n\n" + "\n".join(lines[s - 1:e]) + more
 
 
 def atlas_search(query: str, limit: int = 30) -> str:
@@ -395,9 +448,9 @@ def build(http=False, host="127.0.0.1", port=8765, allow_hosts=(), allow_origins
             enable_dns_rebinding_protection=True, allowed_hosts=hosts, allowed_origins=list(allow_origins)))
     server = FastMCP("muto-atlas", **kw)
     for fn in SAFE_TOOLS + ([] if http else LOCAL_TOOLS):
-        server.add_tool(fn, annotations=READ_ONLY)
+        server.add_tool(fn, annotations=READ_ONLY, structured_output=False)
     query_fn, query_desc = make_assetdb_query(http)
-    server.add_tool(query_fn, name="assetdb_query", description=query_desc, annotations=READ_ONLY)
+    server.add_tool(query_fn, name="assetdb_query", description=query_desc, annotations=READ_ONLY, structured_output=False)
     return server
 
 
